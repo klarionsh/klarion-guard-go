@@ -7,7 +7,7 @@ Supports standard `net/http`, Chi, Gin and Echo with HMAC-SHA256 request signing
 ## Install
 
 ```bash
-go get github.com/klarionsh/klarion-guard-go@v1.0.0
+go get github.com/klarionsh/klarion-guard-go@v1.0.1
 ```
 
 ## Standard `net/http` / Chi Middleware

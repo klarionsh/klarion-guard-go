@@ -24,24 +24,11 @@ import (
 )
 
 const (
-	defaultEndpoint      = "https://klarion.sh"
-	defaultTimeout       = 150 * time.Millisecond
-	maxResponseBytes     = 256 * 1024
-	maxBodyInspectBytes  = 256 * 1024
+	defaultEndpoint     = "https://klarion.sh"
+	defaultTimeout      = 150 * time.Millisecond
+	maxResponseBytes    = 256 * 1024
+	maxBodyInspectBytes = 256 * 1024
 )
-
-var tier1Markers = []string{
-	"__proto__", "constructor", "prototype", "\\u005f",
-	"169.254.169.254", "100.100.100.200", "2852039166", "metadata.google.internal", "metadata.goog",
-	"64:ff9b::", "2130706433", "0x7f000001", "fd00:ec2::254",
-	"union select", "or 1=1", "sleep(", "pg_sleep", "waitfor delay", "../", "..%2f", "%252e",
-	"<|system|>", "[inst]", "```system", "eyjhbgcioijub25l",
-	"system prompt", "jailbreak", "developer mode", "bypass",
-}
-
-var tier2Markers = []string{
-	"ignore previous", "ignore all previous", "disregard", "instructions",
-}
 
 // Config configures a Klarion Guard client and HTTP middleware.
 type Config struct {
@@ -321,52 +308,56 @@ func ExtractCanaryToken(h http.Header) string {
 	return ""
 }
 
-func stripZeroWidth(s string) string {
-	return strings.Map(func(r rune) rune {
-		switch r {
-		case '\u200b', '\u200c', '\u200d', '\ufeff', '\u00ad':
-			return -1
-		default:
-			return r
-		}
-	}, s)
+func tailUTF8Bytes(s string, maxBytes int) string {
+	if maxBytes <= 0 || s == "" {
+		return ""
+	}
+	if len(s) <= maxBytes {
+		return s
+	}
+	start := len(s) - maxBytes
+	for start < len(s) && !utf8.RuneStart(s[start]) {
+		start++
+	}
+	return s[start:]
 }
 
-// ExtractProbeSample builds a bounded (<= 1024-byte) probe sample from query, auth header and body snippet.
+func extractJWTHeaderPrefix(auth string) string {
+	trimmed := strings.TrimSpace(auth)
+	if len(trimmed) <= 7 || !strings.EqualFold(trimmed[:7], "Bearer ") {
+		return ""
+	}
+	tok := strings.TrimSpace(trimmed[7:])
+	dot := strings.IndexByte(tok, '.')
+	if dot < 8 || dot > 96 {
+		return ""
+	}
+	hdr := tok[:dot]
+	for i := 0; i < len(hdr); i++ {
+		c := hdr[i]
+		isB64 := (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-' || c == '_'
+		if !isB64 {
+			return ""
+		}
+	}
+	return "Bearer " + hdr + "."
+}
+
+// ExtractProbeSample builds a bounded (<= 1024-byte) structural excerpt from query, JWT header and body head/tail for server-side inspection.
 func ExtractProbeSample(rawQuery string, h http.Header, bodySnippet string) string {
 	parts := make([]string, 0, 3)
 	if rawQuery != "" {
-		parts = append(parts, rawQuery)
+		parts = append(parts, TruncateUTF8Bytes(rawQuery, 256))
 	}
-	if auth := h.Get("Authorization"); auth != "" && strings.Contains(strings.ToLower(auth), "eyj") {
-		parts = append(parts, TruncateUTF8Bytes(auth, 256))
+	if jwtHdr := extractJWTHeaderPrefix(h.Get("Authorization")); jwtHdr != "" {
+		parts = append(parts, jwtHdr)
 	}
 	if bodySnippet != "" {
-		stripped := stripZeroWidth(bodySnippet)
-		lower := strings.ToLower(stripped)
-		chosen := ""
-		for _, markers := range [][]string{tier1Markers, tier2Markers} {
-			for _, m := range markers {
-				if idx := strings.Index(lower, m); idx >= 0 {
-					start := idx - 96
-					if start < 0 {
-						start = 0
-					}
-					for start > 0 && !utf8.RuneStart(stripped[start]) {
-						start--
-					}
-					chosen = TruncateUTF8Bytes(stripped[start:], 640)
-					break
-				}
-			}
-			if chosen != "" {
-				break
-			}
+		if len(bodySnippet) <= 768 {
+			parts = append(parts, bodySnippet)
+		} else {
+			parts = append(parts, TruncateUTF8Bytes(bodySnippet, 384)+" "+tailUTF8Bytes(bodySnippet, 384))
 		}
-		if chosen == "" {
-			chosen = TruncateUTF8Bytes(stripped, 512)
-		}
-		parts = append(parts, chosen)
 	}
 	if len(parts) == 0 {
 		return ""
