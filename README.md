@@ -1,8 +1,8 @@
-# `klarion-guard-go`
+# klarion-guard-go
 
-Official zero-dependency Go SDK for **Klarion Guard Cloud** (`https://klarion.sh`) and Self-Hosted Air-Gapped Enterprise enclaves.
+Go client and `net/http` middleware for [Klarion Guard](https://klarion.sh). Built on the Go standard library with no external dependencies.
 
-Supports standard `net/http`, Chi, Gin and Echo with HMAC-SHA256 request signing, constant-time `v1` response MAC verification, JA4H fingerprinting, decoy mirage responses, canary credential tracking and a 150ms fail-open default.
+Works with `net/http`, Chi, Gin and Echo.
 
 ## Install
 
@@ -10,7 +10,7 @@ Supports standard `net/http`, Chi, Gin and Echo with HMAC-SHA256 request signing
 go get github.com/klarionsh/klarion-guard-go@v1.0.1
 ```
 
-## Standard `net/http` / Chi Middleware
+## Usage
 
 ```go
 package main
@@ -26,23 +26,32 @@ import (
 
 func main() {
 	client, err := klarion.NewClient(klarion.Config{
-		Site:               os.Getenv("GUARD_SITE"),
-		Secret:             os.Getenv("GUARD_EDGE_SECRET"),
+		Site:               os.Getenv("KLARION_SITE"),
+		Secret:             os.Getenv("KLARION_SECRET"),
 		Endpoint:           "https://klarion.sh",
 		Timeout:            150 * time.Millisecond,
 		RequireResponseMAC: true,
 		FailClosed:         false,
 		TrustProxyHeaders:  true,
+		ExcludePaths:       []string{"/healthz"},
 	})
 	if err != nil {
 		log.Fatal(err)
 	}
 
 	mux := http.NewServeMux()
-	mux.HandleFunc("/api/health", func(w http.ResponseWriter, r *http.Request) {
-		w.Write([]byte(`{"ok":true}`))
+	mux.HandleFunc("/healthz", func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`{"ok":true}`))
 	})
 
 	log.Fatal(http.ListenAndServe(":3000", client.Middleware(mux)))
 }
 ```
+
+## Defaults
+
+Requests are signed with HMAC-SHA256 and gateway responses are verified in constant time via `X-Guard-Response-Mac` (`v1`). The middleware fails open after 150 ms unless `FailClosed` is set to `true`.
+
+## License
+
+MIT
